@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  assertAllowedSpotifyRequest,
+  createSpotifyApi,
+  spotifyFetch,
+} from '../build/utils.js';
 import { connect, mockConfig, mockHttp, resultText } from './helpers.js';
 
 const track = {
@@ -94,14 +99,6 @@ const cases = [
   },
   { name: 'getAvailableDevices', http: [devices], text: /Test Speaker/ },
   {
-    name: 'removeUsersSavedTracks',
-    args: { trackIds: ['track1'] },
-    http: [
-      { url: 'me/library?uris=spotify%3Atrack%3Atrack1', method: 'DELETE' },
-    ],
-    text: /Successfully removed 1 track/,
-  },
-  {
     name: 'getTopTracks',
     http: [
       {
@@ -130,34 +127,6 @@ const cases = [
       },
     ],
     text: /No followed artists/,
-  },
-  {
-    name: 'playMusic',
-    args: { type: 'track', id: 'track1' },
-    http: [
-      devices,
-      {
-        url: 'me/player/play?device_id=device1',
-        method: 'PUT',
-        body: { uris: ['spotify:track:track1'] },
-      },
-    ],
-    text: /Now playing/,
-  },
-  {
-    name: 'pausePlayback',
-    http: [{ url: 'me/player/pause', method: 'PUT' }],
-    text: /paused/,
-  },
-  {
-    name: 'skipToNext',
-    http: [{ url: 'me/player/next', method: 'POST' }],
-    text: /next/,
-  },
-  {
-    name: 'skipToPrevious',
-    http: [{ url: 'me/player/previous', method: 'POST' }],
-    text: /previous/,
   },
   {
     name: 'createPlaylist',
@@ -198,45 +167,6 @@ const cases = [
     text: /Successfully added 2 items/,
   },
   {
-    name: 'resumePlayback',
-    http: [devices, { url: 'me/player/play?device_id=device1', method: 'PUT' }],
-    text: /resumed/,
-  },
-  {
-    name: 'addToQueue',
-    args: { uri: 'spotify:track:track1', deviceId: 'device1' },
-    http: [
-      {
-        url: 'me/player/queue?uri=spotify%3Atrack%3Atrack1&device_id=device1',
-        method: 'POST',
-      },
-    ],
-    text: /queue/,
-  },
-  {
-    name: 'setVolume',
-    args: { volumePercent: 25, deviceId: 'device1' },
-    http: [
-      {
-        url: 'me/player/volume?volume_percent=25&device_id=device1',
-        method: 'PUT',
-      },
-    ],
-    text: /25%/,
-  },
-  {
-    name: 'adjustVolume',
-    args: { adjustment: 80, deviceId: 'device1' },
-    http: [
-      { url: 'me/player', response: { device } },
-      {
-        url: 'me/player/volume?volume_percent=100&device_id=device1',
-        method: 'PUT',
-      },
-    ],
-    text: /from 50% to 100%/,
-  },
-  {
     name: 'getAlbums',
     args: { ids: 'album1' },
     http: [{ url: 'albums/album1', response: album }],
@@ -249,12 +179,6 @@ const cases = [
       { url: 'albums/album1/tracks?limit=2&offset=0', response: { items: [] } },
     ],
     text: /No tracks/,
-  },
-  {
-    name: 'saveOrRemoveAlbumForUser',
-    args: { albumIds: ['album1'], action: 'save' },
-    http: [{ url: 'me/albums', method: 'PUT', body: ['album1'] }],
-    text: /saved/,
   },
   {
     name: 'checkUsersSavedAlbums',
@@ -277,55 +201,6 @@ const cases = [
       },
     ],
     text: /Test Playlist[\s\S]*Test User[\s\S]*3/,
-  },
-  {
-    name: 'updatePlaylist',
-    args: { playlistId: 'playlist1', name: 'Renamed', public: false },
-    http: [
-      {
-        url: 'playlists/playlist1',
-        method: 'PUT',
-        body: { name: 'Renamed', public: false },
-      },
-    ],
-    text: /Successfully updated/,
-  },
-  {
-    name: 'removeTracksFromPlaylist',
-    args: {
-      playlistId: 'playlist1',
-      trackIds: ['track1'],
-      snapshotId: 'snapshot1',
-    },
-    http: [
-      {
-        url: 'playlists/playlist1/items',
-        method: 'DELETE',
-        body: {
-          items: [{ uri: 'spotify:track:track1' }],
-          snapshot_id: 'snapshot1',
-        },
-      },
-    ],
-    text: /Successfully removed/,
-  },
-  {
-    name: 'reorderPlaylistItems',
-    args: { playlistId: 'playlist1', rangeStart: 2, insertBefore: 0 },
-    http: [
-      {
-        url: 'playlists/playlist1/items',
-        method: 'PUT',
-        body: { range_start: 2, insert_before: 0 },
-      },
-    ],
-    text: /Successfully moved 1 track/,
-  },
-  {
-    name: 'unfollowPlaylist',
-    args: { playlistId: 'playlist1' },
-    http: [{ url: 'playlists/playlist1/followers', method: 'DELETE' }],
-    text: /Successfully unfollowed/,
   },
 ];
 
@@ -422,43 +297,6 @@ test('getFollowedArtists pages by cursor', async (t) => {
   assert.doesNotMatch(last, /More available|undefined/);
 });
 
-const queuePost = (uri, deviceId) => ({
-  url: `me/player/queue?uri=${encodeURIComponent(uri)}${deviceId ? `&device_id=${deviceId}` : ''}`,
-  method: 'POST',
-});
-
-test('addToQueue queues a list of tracks and episodes in order', async (t) => {
-  mockConfig(t);
-  mockHttp(t, [
-    queuePost('spotify:track:track1'),
-    queuePost('spotify:episode:episode1'),
-    queuePost('spotify:track:track2'),
-  ]);
-  const client = await connect(t);
-  const result = await client.callTool({
-    name: 'addToQueue',
-    arguments: {
-      trackIds: ['track1', 'spotify:episode:episode1', 'spotify:track:track2'],
-    },
-  });
-  assert.equal(result.isError, undefined);
-  assert.match(resultText(result), /Added 3 items to queue/);
-});
-
-test('addToQueue treats the queue endpoint’s non-JSON 200 body as success', async (t) => {
-  mockConfig(t);
-  mockHttp(t, [
-    { ...queuePost('spotify:track:track1'), rawBody: 'o0mcsLwLby' },
-    { ...queuePost('spotify:track:track2'), rawBody: 'o0mcsLwLbz' },
-  ]);
-  const client = await connect(t);
-  const result = await client.callTool({
-    name: 'addToQueue',
-    arguments: { trackIds: ['track1', 'track2'] },
-  });
-  assert.match(resultText(result), /Added 2 items to queue/);
-});
-
 test('a non-JSON body on a GET is still an error', async (t) => {
   mockConfig(t);
   mockHttp(t, [
@@ -469,110 +307,10 @@ test('a non-JSON body on a GET is still an error', async (t) => {
   ]);
   const client = await connect(t);
   const result = await client.callTool({
-    name: 'addToQueue',
-    arguments: { type: 'playlist', id: 'playlist1' },
+    name: 'getPlaylistTracks',
+    arguments: { playlistId: 'playlist1' },
   });
   assert.equal(result.isError, true);
-  assert.match(result.content[0].text, /Error reading playlist/);
-});
-
-test('addToQueue expands a playlist into its tracks, skipping unqueueable ones', async (t) => {
-  mockConfig(t);
-  mockHttp(t, [
-    {
-      url: 'playlists/playlist1/items?limit=50&offset=0&additional_types=track%2Cepisode',
-      response: {
-        total: 4,
-        items: [
-          { item: { uri: 'spotify:track:track1' } },
-          { item: null },
-          { item: { uri: 'spotify:local:Artist:Album:Song:180' } },
-          { track: { uri: 'spotify:episode:episode1' } },
-        ],
-      },
-    },
-    queuePost('spotify:track:track1'),
-    queuePost('spotify:episode:episode1'),
-  ]);
-  const client = await connect(t);
-  const result = await client.callTool({
-    name: 'addToQueue',
-    arguments: { uri: 'spotify:playlist:playlist1' },
-  });
-  const text = resultText(result);
-  assert.match(text, /Added 2 items from playlist playlist1 to queue/);
-  assert.match(text, /Skipped 2 removed or local tracks/);
-  assert.doesNotMatch(text, /more; call again/);
-});
-
-test('addToQueue pages through an album from an offset and reports what is left', async (t) => {
-  mockConfig(t);
-  mockHttp(t, [
-    {
-      url: 'albums/album1/tracks?limit=2&offset=1',
-      response: {
-        total: 5,
-        items: [{ uri: 'spotify:track:t2' }, { uri: 'spotify:track:t3' }],
-      },
-    },
-    queuePost('spotify:track:t2', 'device1'),
-    queuePost('spotify:track:t3', 'device1'),
-  ]);
-  const client = await connect(t);
-  const result = await client.callTool({
-    name: 'addToQueue',
-    arguments: {
-      type: 'album',
-      id: 'album1',
-      offset: 1,
-      limit: 2,
-      deviceId: 'device1',
-    },
-  });
-  const text = resultText(result);
-  assert.match(text, /Added 2 items from album album1 to queue/);
-  assert.match(text, /has 2 more; call again with offset 3/);
-});
-
-test('addToQueue reports how far it got when Spotify fails mid-batch', async (t) => {
-  mockConfig(t);
-  mockHttp(t, [
-    queuePost('spotify:track:track1'),
-    {
-      ...queuePost('spotify:track:track2'),
-      status: 429,
-      response: { error: { message: 'Rate limited' } },
-    },
-  ]);
-  const client = await connect(t);
-  const result = await client.callTool({
-    name: 'addToQueue',
-    arguments: { trackIds: ['track1', 'track2', 'track3'] },
-  });
-  assert.equal(result.isError, true);
-  const text = result.content[0].text;
-  assert.match(text, /Queued 1 of 3 items/);
-  assert.match(text, /starting with: spotify:track:track2/);
-});
-
-test('addToQueue rejects artists and ambiguous input before any request', async (t) => {
-  mockConfig(t);
-  mockHttp(t, []);
-  const client = await connect(t);
-  for (const args of [
-    { uri: 'spotify:artist:artist1' },
-    {},
-    { trackIds: ['track1'], uri: 'spotify:track:track2' },
-    { type: 'album', id: 'album1/../me' },
-  ]) {
-    const result = await client
-      .callTool({ name: 'addToQueue', arguments: args })
-      .catch((error) => ({
-        isError: true,
-        content: [{ text: String(error) }],
-      }));
-    assert.equal(result.isError, true, JSON.stringify(args));
-  }
 });
 
 test('Spotify HTTP failures become MCP tool errors', async (t) => {
@@ -605,11 +343,70 @@ test('playlist IDs that could alter the API path are rejected before any request
     'a%2Fb',
   ]) {
     const result = await client
-      .callTool({ name: 'unfollowPlaylist', arguments: { playlistId } })
+      .callTool({
+        name: 'addTracksToPlaylist',
+        arguments: { playlistId, trackIds: ['track1'] },
+      })
       .catch((error) => ({
         isError: true,
         content: [{ text: String(error) }],
       }));
     assert.equal(result.isError, true, playlistId);
   }
+});
+
+test('only reads and playlist creation can reach the Spotify Web API', () => {
+  for (const [method, url] of [
+    ['GET', 'https://api.spotify.com/v1/me/playlists'],
+    ['GET', 'https://api.spotify.com/v1/playlists/abc/items'],
+    ['POST', 'https://api.spotify.com/v1/me/playlists'],
+    ['POST', 'https://api.spotify.com/v1/playlists/abc/items'],
+    ['POST', 'https://accounts.spotify.com/api/token'],
+  ]) {
+    assert.doesNotThrow(
+      () => assertAllowedSpotifyRequest(method, url),
+      `${method} ${url}`,
+    );
+  }
+  for (const [method, url] of [
+    ['DELETE', 'https://api.spotify.com/v1/me/library?uris=spotify:track:a'],
+    ['DELETE', 'https://api.spotify.com/v1/me/tracks?ids=a'],
+    ['DELETE', 'https://api.spotify.com/v1/me/albums'],
+    ['DELETE', 'https://api.spotify.com/v1/playlists/abc/items'],
+    ['DELETE', 'https://api.spotify.com/v1/playlists/abc/followers'],
+    ['PUT', 'https://api.spotify.com/v1/playlists/abc'],
+    ['PUT', 'https://api.spotify.com/v1/playlists/abc/items'],
+    ['PUT', 'https://api.spotify.com/v1/me/albums'],
+    ['PUT', 'https://api.spotify.com/v1/me/player/pause'],
+    ['POST', 'https://api.spotify.com/v1/me/player/queue?uri=x'],
+    ['POST', 'https://api.spotify.com/v1/me/player/next'],
+    ['POST', 'https://api.spotify.com/v1/playlists/abc/followers'],
+    ['POST', 'https://api.spotify.com/v1/me/playlists/../player/next'],
+  ]) {
+    assert.throws(
+      () => assertAllowedSpotifyRequest(method, url),
+      /Blocked Spotify API/,
+      `${method} ${url}`,
+    );
+  }
+});
+
+test('blocked requests never leave the process, even via the SDK client', async (t) => {
+  mockConfig(t);
+  mockHttp(t, []);
+  const api = await createSpotifyApi();
+  await assert.rejects(
+    api.currentUser.tracks.removeSavedTracks(['track1']),
+    /Blocked Spotify API DELETE/,
+  );
+  await assert.rejects(
+    api.playlists.removeItemsFromPlaylist('abc', {
+      tracks: [{ uri: 'spotify:track:track1' }],
+    }),
+    /Blocked Spotify API DELETE/,
+  );
+  await assert.rejects(
+    spotifyFetch('playlists/abc/followers', { method: 'DELETE' }),
+    /Blocked Spotify API DELETE/,
+  );
 });

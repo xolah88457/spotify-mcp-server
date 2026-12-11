@@ -205,7 +205,13 @@ test('metadata advertises the full required scope set', async (t) => {
   const response = await raw(port, { method: 'GET', path: METADATA });
   const metadata = JSON.parse(response.body);
   assert.deepEqual(metadata.scopes_supported, [...SPOTIFY_SCOPES]);
-  assert.equal(metadata.scopes_supported.length, 15);
+  assert.equal(metadata.scopes_supported.length, 13);
+  for (const scope of metadata.scopes_supported) {
+    assert.ok(
+      !['user-library-modify', 'user-modify-playback-state'].includes(scope),
+      scope,
+    );
+  }
 });
 
 test('metadata endpoint is absent without auth mode', async (t) => {
@@ -332,16 +338,22 @@ test('each request carries its own token', async (t) => {
   await client.close();
 });
 
-test('removeUsersSavedTracks uses the Bearer token, not the config file', async (t) => {
+test('createPlaylist uses the Bearer token, not the config file', async (t) => {
   const { port } = await startAuthServer(t);
   // No spotify-config.json exists in the repo: if the tool fell back to the
-  // config-file token it would throw here instead of deleting with the
+  // config-file token it would throw here instead of creating with the
   // Bearer token.
   mockSpotify(t, [
     {
-      url: 'me/library?uris=spotify%3Atrack%3Atrack1',
-      method: 'DELETE',
-      authorization: 'Bearer oauth-remove-token',
+      url: 'me/playlists',
+      method: 'POST',
+      authorization: 'Bearer oauth-create-token',
+      response: {
+        id: 'playlist1',
+        external_urls: {
+          spotify: 'https://open.spotify.com/playlist/playlist1',
+        },
+      },
     },
   ]);
   const client = new Client(
@@ -355,15 +367,15 @@ test('removeUsersSavedTracks uses the Bearer token, not the config file', async 
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
       requestInit: {
-        headers: { Authorization: 'Bearer oauth-remove-token' },
+        headers: { Authorization: 'Bearer oauth-create-token' },
       },
     }),
   );
   const result = await client.callTool({
-    name: 'removeUsersSavedTracks',
-    arguments: { trackIds: ['track1'] },
+    name: 'createPlaylist',
+    arguments: { name: 'New Playlist' },
   });
-  assert.match(resultText(result), /Successfully removed 1 track/);
+  assert.match(resultText(result), /Successfully created playlist/);
 });
 
 test('a first-seen Bearer token is validated against Spotify once', async (t) => {

@@ -64,70 +64,41 @@ const getPlaylist = defineTool({
   },
 });
 
-const updatePlaylist = defineTool({
-  name: 'updatePlaylist',
-  description:
-    'Update the details of a Spotify playlist (name, description, public/private, collaborative)',
+const createPlaylist = defineTool({
+  name: 'createPlaylist',
+  description: 'Create a new playlist on Spotify',
   schema: {
-    playlistId: spotifyId.describe('The Spotify ID of the playlist'),
-    name: z.string().optional().describe('New name for the playlist'),
+    name: z.string().describe('The name of the playlist'),
     description: z
       .string()
       .optional()
-      .describe('New description for the playlist'),
+      .describe('The description of the playlist'),
     public: z
       .boolean()
       .optional()
       .describe('Whether the playlist should be public'),
-    collaborative: z
-      .boolean()
-      .optional()
-      .describe(
-        'Whether the playlist should be collaborative (requires public to be false)',
-      ),
   },
   handler: async (args, _extra: SpotifyHandlerExtra) => {
-    const {
-      playlistId,
-      name,
-      description,
-      public: isPublic,
-      collaborative,
-    } = args;
-
-    if (
-      !name &&
-      description === undefined &&
-      isPublic === undefined &&
-      collaborative === undefined
-    ) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'Error: At least one field to update must be provided (name, description, public, collaborative)',
-          },
-        ],
-      };
-    }
+    const { name, description, public: isPublic = false } = args;
 
     try {
-      const body: Record<string, string | boolean> = {};
-      if (name) body.name = name;
-      if (description !== undefined) body.description = description;
-      if (isPublic !== undefined) body.public = isPublic;
-      if (collaborative !== undefined) body.collaborative = collaborative;
-
-      await handleSpotifyRequest(async (spotifyApi) => {
-        await spotifyApi.playlists.changePlaylistDetails(playlistId, body);
+      // Hit /me/playlists directly: the /users/{id}/playlists path the SDK's
+      // createPlaylist() uses was retired in the March 2026 API migration for
+      // Development Mode apps (see spotifyFetch JSDoc). POST /me/playlists
+      // infers the owner from the token, so no profile lookup is needed.
+      const result = await spotifyFetch<{
+        id: string;
+        external_urls: { spotify: string };
+      }>('me/playlists', {
+        method: 'POST',
+        body: { name, description, public: isPublic },
       });
 
-      const changes = Object.keys(body).join(', ');
       return {
         content: [
           {
             type: 'text',
-            text: `Successfully updated playlist (ID: ${playlistId})\nFields updated: ${changes}`,
+            text: `Successfully created playlist "${name}"\nPlaylist ID: ${result.id}\nPlaylist URL: ${result.external_urls.spotify}`,
           },
         ],
       };
@@ -136,7 +107,7 @@ const updatePlaylist = defineTool({
         content: [
           {
             type: 'text',
-            text: `Error updating playlist: ${
+            text: `Error creating playlist: ${
               error instanceof Error ? error.message : String(error)
             }`,
           },
@@ -146,119 +117,56 @@ const updatePlaylist = defineTool({
   },
 });
 
-const removeTracksFromPlaylist = defineTool({
-  name: 'removeTracksFromPlaylist',
+const addTracksToPlaylist = defineTool({
+  name: 'addTracksToPlaylist',
   description:
-    'Remove one or more tracks from a Spotify playlist (max 100 tracks per request)',
+    'Add tracks or podcast episodes to a Spotify playlist. ' +
+    'Accepts Spotify track IDs, episode IDs, or full Spotify URIs (e.g. spotify:episode:xxx).',
   schema: {
     playlistId: spotifyId.describe('The Spotify ID of the playlist'),
     trackIds: z
       .array(z.string())
-      .min(1)
-      .max(100)
-      .describe('Array of Spotify track IDs to remove (max 100)'),
-    snapshotId: z
-      .string()
-      .optional()
       .describe(
-        'The playlist snapshot ID to target a specific version (optional)',
+        'Array of Spotify IDs or URIs to add. ' +
+          'Plain IDs are assumed to be tracks. ' +
+          'To add podcast episodes, pass full URIs: spotify:episode:{id}.',
       ),
+    position: z
+      .number()
+      .nonnegative()
+      .optional()
+      .describe('Position to insert the items (0-based index)'),
   },
   handler: async (args, _extra: SpotifyHandlerExtra) => {
-    const { playlistId, trackIds, snapshotId } = args;
+    const { playlistId, trackIds, position } = args;
 
-    try {
-      const items = trackIds.map((id) => ({
-        uri: id.startsWith('spotify:') ? id : `spotify:track:${id}`,
-      }));
-
-      // Hit /items directly: SDK targets the deprecated /tracks endpoint
-      // (see spotifyFetch JSDoc for context on the March 2026 migration).
-      await spotifyFetch(`playlists/${playlistId}/items`, {
-        method: 'DELETE',
-        body: {
-          items,
-          ...(snapshotId ? { snapshot_id: snapshotId } : {}),
-        },
-      });
-
+    if (trackIds.length === 0) {
       return {
-        content: [
-          {
-            type: 'text',
-            text: `Successfully removed ${trackIds.length} track${
-              trackIds.length === 1 ? '' : 's'
-            } from playlist (ID: ${playlistId})`,
-          },
-        ],
-      };
-    } catch (error) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error removing tracks from playlist: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          },
-        ],
+        content: [{ type: 'text', text: 'Error: No IDs provided' }],
       };
     }
-  },
-});
-
-const reorderPlaylistItems = defineTool({
-  name: 'reorderPlaylistItems',
-  description:
-    'Reorder a range of tracks within a Spotify playlist by moving them to a new position',
-  schema: {
-    playlistId: spotifyId.describe('The Spotify ID of the playlist'),
-    rangeStart: z
-      .number()
-      .nonnegative()
-      .describe('The position of the first item to move (0-based index)'),
-    insertBefore: z
-      .number()
-      .nonnegative()
-      .describe(
-        'The position where the items should be inserted (0-based index)',
-      ),
-    rangeLength: z
-      .number()
-      .min(1)
-      .optional()
-      .describe('Number of consecutive items to move (defaults to 1)'),
-    snapshotId: z
-      .string()
-      .optional()
-      .describe(
-        'The playlist snapshot ID to target a specific version (optional)',
-      ),
-  },
-  handler: async (args, _extra: SpotifyHandlerExtra) => {
-    const { playlistId, rangeStart, insertBefore, rangeLength, snapshotId } =
-      args;
 
     try {
+      const uris = trackIds.map((id) =>
+        id.startsWith('spotify:') ? id : `spotify:track:${id}`,
+      );
+
       // Hit /items directly: see spotifyFetch JSDoc for context.
       await spotifyFetch(`playlists/${playlistId}/items`, {
-        method: 'PUT',
+        method: 'POST',
         body: {
-          range_start: rangeStart,
-          insert_before: insertBefore,
-          ...(rangeLength !== undefined ? { range_length: rangeLength } : {}),
-          ...(snapshotId ? { snapshot_id: snapshotId } : {}),
+          uris,
+          ...(position !== undefined ? { position } : {}),
         },
       });
 
-      const count = rangeLength ?? 1;
       return {
         content: [
           {
             type: 'text',
-            text: `Successfully moved ${count} track${
-              count === 1 ? '' : 's'
-            } from position ${rangeStart} to before position ${insertBefore} in playlist (ID: ${playlistId})`,
+            text: `Successfully added ${trackIds.length} item${
+              trackIds.length === 1 ? '' : 's'
+            } to playlist (ID: ${playlistId})`,
           },
         ],
       };
@@ -267,7 +175,7 @@ const reorderPlaylistItems = defineTool({
         content: [
           {
             type: 'text',
-            text: `Error reordering playlist items: ${
+            text: `Error adding items to playlist: ${
               error instanceof Error ? error.message : String(error)
             }`,
           },
@@ -277,51 +185,4 @@ const reorderPlaylistItems = defineTool({
   },
 });
 
-const unfollowPlaylist = defineTool({
-  name: 'unfollowPlaylist',
-  description:
-    "Remove a playlist from the current user's library (unfollow). " +
-    'Note: Spotify does not allow permanent deletion of playlists via the API.',
-  schema: {
-    playlistId: spotifyId.describe(
-      'The Spotify ID of the playlist to unfollow',
-    ),
-  },
-  handler: async (args, _extra: SpotifyHandlerExtra) => {
-    const { playlistId } = args;
-
-    try {
-      await spotifyFetch(`playlists/${playlistId}/followers`, {
-        method: 'DELETE',
-      });
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Successfully unfollowed playlist (ID: ${playlistId})`,
-          },
-        ],
-      };
-    } catch (error) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error unfollowing playlist: ${
-              error instanceof Error ? error.message : String(error)
-            }`,
-          },
-        ],
-      };
-    }
-  },
-});
-
-export const playlistTools = [
-  getPlaylist,
-  updatePlaylist,
-  removeTracksFromPlaylist,
-  reorderPlaylistItems,
-  unfollowPlaylist,
-];
+export const playlistTools = [getPlaylist, createPlaylist, addTracksToPlaylist];

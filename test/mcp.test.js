@@ -16,29 +16,15 @@ export const toolNames = [
   'getUsersSavedTracks',
   'getQueue',
   'getAvailableDevices',
-  'removeUsersSavedTracks',
   'getTopTracks',
   'getTopArtists',
   'getFollowedArtists',
-  'playMusic',
-  'pausePlayback',
-  'skipToNext',
-  'skipToPrevious',
   'createPlaylist',
   'addTracksToPlaylist',
-  'resumePlayback',
-  'addToQueue',
-  'setVolume',
-  'adjustVolume',
   'getAlbums',
   'getAlbumTracks',
-  'saveOrRemoveAlbumForUser',
   'checkUsersSavedAlbums',
   'getPlaylist',
-  'updatePlaylist',
-  'removeTracksFromPlaylist',
-  'reorderPlaylistItems',
-  'unfollowPlaylist',
 ].sort();
 
 for (const mode of ['legacy', { pin: '2026-07-28' }]) {
@@ -47,6 +33,15 @@ for (const mode of ['legacy', { pin: '2026-07-28' }]) {
     const client = await connect(t, mode);
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map(({ name }) => name).sort(), toolNames);
+    // Read-only tools plus playlist creation: nothing that deletes, removes,
+    // unfollows, edits or controls playback may be exposed.
+    for (const { name } of tools) {
+      assert.ok(
+        /^(get|search|check)[A-Z]/.test(name) ||
+          ['createPlaylist', 'addTracksToPlaylist'].includes(name),
+        `unexpected non-read tool: ${name}`,
+      );
+    }
     for (const tool of tools) {
       assert.equal(tool.inputSchema.type, 'object');
       assert.ok(tool.description);
@@ -65,9 +60,8 @@ for (const mode of ['legacy', { pin: '2026-07-28' }]) {
       ['searchSpotify', { query: 'test', type: 'track', limit: 11 }],
       ['searchSpotify', { type: 'track' }],
       ['getMyPlaylists', { offset: -1 }],
-      ['setVolume', { volumePercent: 101 }],
       ['getAlbums', { albumIds: Array(21).fill('album') }],
-      ['removeUsersSavedTracks', { trackIds: Array(41).fill('track') }],
+      ['addTracksToPlaylist', { playlistId: '../me', trackIds: ['track'] }],
     ]) {
       const result = await client.request({
         method: 'tools/call',
