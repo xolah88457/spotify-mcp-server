@@ -355,7 +355,8 @@ test('playlist IDs that could alter the API path are rejected before any request
   }
 });
 
-test('only reads and playlist creation can reach the Spotify Web API', () => {
+test('only reads and playlist creation can reach the Spotify Web API', (t) => {
+  t.mock.method(console, 'error', () => {});
   for (const [method, url] of [
     ['GET', 'https://api.spotify.com/v1/me/playlists'],
     ['GET', 'https://api.spotify.com/v1/playlists/abc/items'],
@@ -392,6 +393,7 @@ test('only reads and playlist creation can reach the Spotify Web API', () => {
 });
 
 test('blocked requests never leave the process, even via the SDK client', async (t) => {
+  t.mock.method(console, 'error', () => {});
   mockConfig(t);
   mockHttp(t, []);
   const api = await createSpotifyApi();

@@ -209,9 +209,11 @@ export function assertAllowedSpotifyRequest(method: string, url: string): void {
   ) {
     return;
   }
-  throw new Error(
-    `Blocked Spotify API ${verb} ${parsed.pathname}: this server is read-only except for creating playlists and adding items to them.`,
-  );
+  const message = `Blocked Spotify API ${verb} ${parsed.pathname}: this server is read-only except for creating playlists and adding items to them.`;
+  // Log to stderr (never stdout, which carries the stdio MCP protocol) so a
+  // blocked attempt is visible even if the caller swallows the error.
+  console.error(message);
+  throw new Error(message);
 }
 
 // Resolves globalThis.fetch per call (not at client creation) so a cached SDK
