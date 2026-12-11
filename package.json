@@ -7,8 +7,8 @@
     "spotify-mcp": "./build/index.js"
   },
   "scripts": {
-    "build": "tsc && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
-    "auth": "tsc && node build/auth.js",
+    "build": "node -e \"require('fs').rmSync('build', { recursive: true, force: true })\" && tsc && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
+    "auth": "npm run build && node build/auth.js",
     "lint": "biome check --diagnostic-level=warn --error-on-warnings",
     "lint:fix": "biome check --write --unsafe",
     "typecheck": "tsc --noEmit",

@@ -21,7 +21,6 @@ export const SPOTIFY_SCOPES = [
   'user-read-private',
   'user-read-email',
   'user-read-playback-state',
-  'user-modify-playback-state',
   'user-read-currently-playing',
   'user-read-playback-position',
   'playlist-read-private',
@@ -29,7 +28,6 @@ export const SPOTIFY_SCOPES = [
   'playlist-modify-private',
   'playlist-modify-public',
   'user-library-read',
-  'user-library-modify',
   'user-read-recently-played',
   'user-top-read',
   'user-follow-read',
@@ -185,6 +183,61 @@ function refreshSpotifyConfig(bufferMs: number): Promise<SpotifyConfig> {
 }
 
 /**
+ * Hard safety net: this server is read-only plus playlist creation. Every
+ * request to the Spotify Web API (both spotifyFetch and the SDK client) goes
+ * through this check, so no code path can delete, remove, unfollow, reorder,
+ * rename or control playback, even if a tool tried to. Only these are allowed:
+ *   - GET on any endpoint (reads)
+ *   - POST /v1/me/playlists (create a playlist)
+ *   - POST /v1/playlists/{id}/items (add items to a playlist)
+ * Requests to other hosts (e.g. accounts.spotify.com for token refresh) are
+ * not Web API calls and pass through.
+ */
+const ALLOWED_WRITE_PATHS = [
+  /^\/v1\/me\/playlists\/?$/,
+  /^\/v1\/playlists\/[A-Za-z0-9]+\/items\/?$/,
+];
+
+export function assertAllowedSpotifyRequest(method: string, url: string): void {
+  const parsed = new URL(url);
+  if (parsed.hostname !== 'api.spotify.com') return;
+  const verb = method.toUpperCase();
+  if (verb === 'GET') return;
+  if (
+    verb === 'POST' &&
+    ALLOWED_WRITE_PATHS.some((pattern) => pattern.test(parsed.pathname))
+  ) {
+    return;
+  }
+  const message = `Blocked Spotify API ${verb} ${parsed.pathname}: this server is read-only except for creating playlists and adding items to them.`;
+  // Log to stderr (never stdout, which carries the stdio MCP protocol) so a
+  // blocked attempt is visible even if the caller swallows the error.
+  console.error(message);
+  throw new Error(message);
+}
+
+// Resolves globalThis.fetch per call (not at client creation) so a cached SDK
+// client always uses the current fetch.
+function guardedFetch(): typeof globalThis.fetch {
+  return (input, init) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : 'GET');
+    try {
+      assertAllowedSpotifyRequest(method, url);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return globalThis.fetch(input, init);
+  };
+}
+
+/**
  * Direct Spotify Web API fetch helper.
  * Used to bypass @spotify/web-api-ts-sdk methods that hit deprecated endpoints
  * (e.g. /playlists/{id}/tracks which was retired in the March 2026 API migration
@@ -195,7 +248,7 @@ function refreshSpotifyConfig(bufferMs: number): Promise<SpotifyConfig> {
 export async function spotifyFetch<T = unknown>(
   endpoint: string,
   options: {
-    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    method?: 'GET' | 'POST';
     body?: unknown;
     query?: Record<string, string | number | undefined>;
   } = {},
@@ -228,6 +281,8 @@ export async function spotifyFetch<T = unknown>(
     if (qsStr) url += `?${qsStr}`;
   }
 
+  assertAllowedSpotifyRequest(method, url);
+
   const response = await fetch(url, {
     method,
     headers: {
@@ -250,15 +305,15 @@ export async function spotifyFetch<T = unknown>(
     );
   }
 
-  // Some endpoints (DELETE, PUT) return empty body
+  // Some endpoints return an empty body
   const text = await response.text();
   if (!text) return undefined as T;
   try {
     return JSON.parse(text) as T;
   } catch (error) {
-    // Some write endpoints answer 2xx with a non-JSON body (POST
-    // me/player/queue returns an opaque ID). The write succeeded, so only
-    // treat unparseable bodies as failures when we needed the data.
+    // Some write endpoints answer 2xx with a non-JSON body. The write
+    // succeeded, so only treat unparseable bodies as failures when we
+    // needed the data.
     if (method === 'GET') throw error;
     return undefined as T;
   }
@@ -276,7 +331,7 @@ export async function createSpotifyApi(): Promise<SpotifyApi> {
     if (cachedSpotifyApi && cachedAccessToken === tokenKey) {
       return cachedSpotifyApi;
     }
-    const baseFetch = globalThis.fetch;
+    const baseFetch = guardedFetch();
     cachedSpotifyApi = SpotifyApi.withAccessToken(
       'request',
       {
@@ -332,7 +387,11 @@ export async function createSpotifyApi(): Promise<SpotifyApi> {
       refresh_token: config.refreshToken,
     };
 
-    cachedSpotifyApi = SpotifyApi.withAccessToken(config.clientId, accessToken);
+    cachedSpotifyApi = SpotifyApi.withAccessToken(
+      config.clientId,
+      accessToken,
+      { fetch: guardedFetch() },
+    );
     cachedAccessToken = config.accessToken;
     return cachedSpotifyApi;
   }
@@ -341,6 +400,8 @@ export async function createSpotifyApi(): Promise<SpotifyApi> {
   cachedSpotifyApi = SpotifyApi.withClientCredentials(
     config.clientId,
     config.clientSecret,
+    [],
+    { fetch: guardedFetch() },
   );
   cachedAccessToken = null;
 

@@ -14,7 +14,6 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
 - [Tools](#tools)
   - [Read Operations](#read-operations)
   - [Album Operations](#album-operations)
-  - [Play / Create Operations](#play--create-operations)
   - [Playlist Operations](#playlist-operations)
 - [Setup](#setup)
   - [Prerequisites](#prerequisites)
@@ -30,12 +29,20 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
 
 ## Example Interactions
 
-- _"Play Elvis's first song"_
 - _"Create a Taylor Swift / Slipknot fusion playlist"_
 - _"Copy all the techno tracks from my workout playlist to my work playlist"_
-- _"Turn the volume down a bit"_
+- _"What have I been listening to most this month?"_
 
 ## Tools
+
+This fork is **read-only plus playlist creation**. Every tool that could delete,
+remove, unfollow, edit, reorder or control playback has been removed from the
+code. As a second safeguard, every request to the Spotify Web API is checked
+before it is sent: only `GET` requests, `POST /v1/me/playlists` (create a
+playlist) and `POST /v1/playlists/{id}/items` (add items to a playlist) are
+allowed; anything else is refused without contacting Spotify. The requested
+OAuth scopes no longer include `user-library-modify` or
+`user-modify-playback-state`.
 
 ### Read Operations
 
@@ -108,15 +115,7 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
    - **Returns**: List of available devices with name, type, active status, volume, and device ID
    - **Example**: `getAvailableDevices()`
 
-9. **removeUsersSavedTracks**
-
-   - **Description**: Remove one or more tracks from the user's "Liked Songs" library (max 40 per request)
-   - **Parameters**:
-     - `trackIds` (array): Array of Spotify track IDs to remove (max 40)
-   - **Returns**: Success confirmation message
-   - **Example**: `removeUsersSavedTracks({ trackIds: ["4iV5W9uYEdYUVa79Axb7Rh", "1301WleyT98MSxVHPZCA6M"] })`
-
-10. **getFollowedArtists**
+9. **getFollowedArtists**
 
     - **Description**: Get the artists the current user follows
     - **Parameters**:
@@ -124,107 +123,6 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
       - `after` (string, optional): Cursor from a previous call (the last artist ID) to fetch the next page
     - **Returns**: Formatted list of followed artists with names and IDs (plus popularity and genres when Spotify provides them), and a cursor for the next page when more remain
     - **Example**: `getFollowedArtists({ limit: 50 })`
-
-
-### Play / Create Operations
-
-1. **playMusic**
-
-   - **Description**: Start playing a track, album, artist, or playlist on Spotify
-   - **Parameters**:
-     - `uri` (string, optional): Spotify URI of the item to play (overrides type and id)
-     - `type` (string, optional): Type of item to play (track, album, artist, playlist)
-     - `id` (string, optional): Spotify ID of the item to play
-     - `deviceId` (string, optional): ID of the device to play on
-   - **Returns**: Success status
-   - **Example**: `playMusic({ uri: "spotify:track:6rqhFgbbKwnb9MLmUQDhG6" })`
-   - **Alternative**: `playMusic({ type: "track", id: "6rqhFgbbKwnb9MLmUQDhG6" })`
-
-2. **pausePlayback**
-
-   - **Description**: Pause the currently playing track on Spotify
-   - **Parameters**:
-     - `deviceId` (string, optional): ID of the device to pause
-   - **Returns**: Success status
-   - **Example**: `pausePlayback()`
-
-3. **resumePlayback**
-
-   - **Description**: Resume Spotify playback on the active device
-   - **Parameters**:
-     - `deviceId` (string, optional): ID of the device to resume playback on
-   - **Returns**: Success status
-   - **Example**: `resumePlayback()`
-
-4. **skipToNext**
-
-   - **Description**: Skip to the next track in the current playback queue
-   - **Parameters**:
-     - `deviceId` (string, optional): ID of the device
-   - **Returns**: Success status
-   - **Example**: `skipToNext()`
-
-5. **skipToPrevious**
-
-   - **Description**: Skip to the previous track in the current playback queue
-   - **Parameters**:
-     - `deviceId` (string, optional): ID of the device
-   - **Returns**: Success status
-   - **Example**: `skipToPrevious()`
-
-6. **createPlaylist**
-
-   - **Description**: Create a new playlist on Spotify
-   - **Parameters**:
-     - `name` (string): Name for the new playlist
-     - `description` (string, optional): Description for the playlist
-     - `public` (boolean, optional): Whether the playlist should be public (default: false)
-   - **Returns**: Object with the new playlist's ID and URL
-   - **Example**: `createPlaylist({ name: "Workout Mix", description: "Songs to get pumped up", public: false })`
-
-7. **addTracksToPlaylist**
-
-   - **Description**: Add tracks to an existing Spotify playlist
-   - **Parameters**:
-     - `playlistId` (string): ID of the playlist
-     - `trackUris` (array): Array of track URIs or IDs to add
-     - `position` (number, optional): Position to insert tracks
-   - **Returns**: Success status and snapshot ID
-   - **Example**: `addTracksToPlaylist({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", trackUris: ["spotify:track:4iV5W9uYEdYUVa79Axb7Rh"] })`
-
-8. **addToQueue**
-
-   - **Description**: Adds items to the end of the playback queue, in order, without interrupting playback. Queues a list of tracks/episodes in one call, or expands an album or playlist into its tracks (Spotify's queue only accepts tracks and episodes, so artists aren't supported). Queues at most 100 items per call.
-   - **Parameters**:
-     - `trackIds` (array, optional): Spotify IDs or URIs to queue in order (max 100). Plain IDs are treated as tracks; use `spotify:episode:{id}` for episodes
-     - `uri` (string, optional): Spotify URI of a single track, episode, album or playlist (overrides type and id)
-     - `type` (string, optional): Type of item to queue (track, episode, album, playlist)
-     - `id` (string, optional): Spotify ID of the item to queue
-     - `offset` (number, optional): Album/playlist only: index of the first track to queue (default: 0)
-     - `limit` (number, optional): Album/playlist only: maximum number of tracks to queue (default and max: 100)
-     - `deviceId` (string, optional): ID of the device to queue on
-   - **Returns**: How many items were queued, any removed or local tracks that were skipped, and the offset to continue from if the album or playlist has more. If Spotify fails partway through, it reports how many were queued and which item it stopped at
-   - **Example**: `addToQueue({ trackIds: ["6rqhFgbbKwnb9MLmUQDhG6", "4iV5W9uYEdYUVa79Axb7Rh"] })`
-   - **Alternative**: `addToQueue({ uri: "spotify:playlist:3cEYpjA9oz9GiPac4AsH4n", limit: 20 })`
-
-9. **setVolume**
-
-   - **Description**: Set the playback volume to a specific percentage (requires Spotify Premium)
-   - **Parameters**:
-     - `volumePercent` (number): The volume to set (0-100)
-     - `deviceId` (string, optional): ID of the device to set volume on
-   - **Returns**: Success status with the new volume level
-   - **Example**: `setVolume({ volumePercent: 50 })`
-
-10. **adjustVolume**
-
-   - **Description**: Adjust the playback volume up or down by a relative amount (requires Spotify Premium)
-   - **Parameters**:
-     - `adjustment` (number): The amount to adjust volume by (-100 to 100). Positive values increase volume, negative values decrease it.
-     - `deviceId` (string, optional): ID of the device to adjust volume on
-   - **Returns**: Success status showing the volume change (e.g., "Volume increased from 50% to 60%")
-   - **Example**: `adjustVolume({ adjustment: 10 })` (increase by 10%)
-   - **Example**: `adjustVolume({ adjustment: -20 })` (decrease by 20%)
 
 
 ### Album Operations
@@ -247,16 +145,7 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
    - **Returns**: List of tracks from the album with track names, artists, duration, and IDs. Shows pagination info.
    - **Example**: `getAlbumTracks("4aawyAB9vmqN3uQ7FjRGTy", 10, 0)`
 
-3. **saveOrRemoveAlbumForUser**
-
-   - **Description**: Save or remove albums from the user's "Your Music" library
-   - **Parameters**:
-     - `albumIds` (array): Array of Spotify album IDs (max 20)
-     - `action` (string): Action to perform: "save" or "remove"
-   - **Returns**: Success status with confirmation message
-   - **Example**: `saveOrRemoveAlbumForUser(["4aawyAB9vmqN3uQ7FjRGTy"], "save")`
-
-4. **checkUsersSavedAlbums**
+3. **checkUsersSavedAlbums**
 
    - **Description**: Check if albums are saved in the user's "Your Music" library
    - **Parameters**:
@@ -274,39 +163,25 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
    - **Returns**: Playlist name, owner, track count, visibility, description, ID, and URL
    - **Example**: `getPlaylist({ playlistId: "37i9dQZEVXcJZyENOWUFo7" })`
 
-2. **updatePlaylist**
+2. **createPlaylist**
 
-   - **Description**: Update the details of a Spotify playlist (name, description, public/private, collaborative)
+   - **Description**: Create a new playlist on Spotify
    - **Parameters**:
-     - `playlistId` (string): The Spotify ID of the playlist
-     - `name` (string, optional): New name for the playlist
-     - `description` (string, optional): New description for the playlist
-     - `public` (boolean, optional): Whether the playlist should be public
-     - `collaborative` (boolean, optional): Whether the playlist should be collaborative (requires public to be false)
-   - **Returns**: Success confirmation with list of updated fields
-   - **Example**: `updatePlaylist({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", name: "New Name", public: true })`
+     - `name` (string): Name for the new playlist
+     - `description` (string, optional): Description for the playlist
+     - `public` (boolean, optional): Whether the playlist should be public (default: false)
+   - **Returns**: Object with the new playlist's ID and URL
+   - **Example**: `createPlaylist({ name: "Workout Mix", description: "Songs to get pumped up", public: false })`
 
-3. **removeTracksFromPlaylist**
+3. **addTracksToPlaylist**
 
-   - **Description**: Remove one or more tracks from a Spotify playlist (max 100 tracks per request)
+   - **Description**: Add tracks to a Spotify playlist (append or insert only; nothing is ever removed or reordered)
    - **Parameters**:
-     - `playlistId` (string): The Spotify ID of the playlist
-     - `trackIds` (array): Array of Spotify track IDs to remove (max 100)
-     - `snapshotId` (string, optional): The playlist snapshot ID to target a specific version
-   - **Returns**: Success confirmation with the number of tracks removed
-   - **Example**: `removeTracksFromPlaylist({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", trackIds: ["4iV5W9uYEdYUVa79Axb7Rh"] })`
-
-4. **reorderPlaylistItems**
-
-   - **Description**: Reorder a range of tracks within a Spotify playlist by moving them to a new position
-   - **Parameters**:
-     - `playlistId` (string): The Spotify ID of the playlist
-     - `rangeStart` (number): The position of the first item to move (0-based index)
-     - `insertBefore` (number): The position where the items should be inserted (0-based index)
-     - `rangeLength` (number, optional): Number of consecutive items to move (defaults to 1)
-     - `snapshotId` (string, optional): The playlist snapshot ID to target a specific version
-   - **Returns**: Success confirmation with the move details
-   - **Example**: `reorderPlaylistItems({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", rangeStart: 2, insertBefore: 0 })`
+     - `playlistId` (string): ID of the playlist
+     - `trackIds` (array): Array of track IDs or URIs (e.g. `spotify:episode:xxx`) to add
+     - `position` (number, optional): Position to insert tracks
+   - **Returns**: Success status
+   - **Example**: `addTracksToPlaylist({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", trackIds: ["spotify:track:4iV5W9uYEdYUVa79Axb7Rh"] })`
 
 ## Setup
 
@@ -481,7 +356,6 @@ Example MCPHub configuration:
           "user-read-private",
           "user-read-email",
           "user-read-playback-state",
-          "user-modify-playback-state",
           "user-read-currently-playing",
           "user-read-playback-position",
           "playlist-read-private",
@@ -489,7 +363,6 @@ Example MCPHub configuration:
           "playlist-modify-private",
           "playlist-modify-public",
           "user-library-read",
-          "user-library-modify",
           "user-read-recently-played",
           "user-top-read",
           "user-follow-read"
@@ -543,16 +416,14 @@ The image needs **no client secret, no refresh token and no `spotify-config.json
              "user-read-private",
              "user-read-email",
              "user-read-playback-state",
-             "user-modify-playback-state",
-             "user-read-currently-playing",
+                "user-read-currently-playing",
              "user-read-playback-position",
              "playlist-read-private",
              "playlist-read-collaborative",
              "playlist-modify-private",
              "playlist-modify-public",
              "user-library-read",
-             "user-library-modify",
-             "user-read-recently-played",
+                "user-read-recently-played",
              "user-top-read",
              "user-follow-read"
            ],
